@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="color-scheme" content="dark light">
+  <title>RoleRadar</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='14' fill='%2307201c' stroke='%234fd1b0' stroke-width='2'/%3E%3Ccircle cx='16' cy='16' r='7' fill='none' stroke='%234fd1b0' stroke-opacity='.5'/%3E%3Cpath d='M16 16 L16 3 A13 13 0 0 1 27.3 9.5 Z' fill='%234fd1b0' fill-opacity='.7'/%3E%3Ccircle cx='21' cy='20' r='2' fill='%23ffd166'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="app.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header class="top">
+    <div class="top-inner">
+      <a class="brand" href="./" aria-label="RoleRadar home">
+        <span class="brand-mark" aria-hidden="true"></span>
+        <span class="brand-name">RoleRadar</span>
+      </a>
+      <div class="top-actions">
+        <span id="conn-chip" class="chip" data-state="off" role="status">Not connected</span>
+        <a class="btn ghost" href="/docs" target="_blank" rel="noopener">API docs</a>
+        <button type="button" class="btn ghost" id="theme-btn" aria-label="Colour theme: auto. Click to change.">Auto</button>
+        <button type="button" class="btn ghost" id="disconnect-btn" hidden>Disconnect</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Shown until the agent accepts a key -->
+  <main id="gate" class="gate" hidden>
+    <form id="connect-form" class="card gate-card" autocomplete="off">
+      <div class="gate-radar" aria-hidden="true"><div class="radar" data-running="true"></div></div>
+      <h1>Connect to the agent</h1>
+      <p class="muted">Paste one of the API keys set in <code>AGENT_API_KEYS</code>. The key stays in this browser and is sent only to this server.</p>
+      <label class="field">
+        <span>API key</span>
+        <input id="key-input" type="password" name="key" required spellcheck="false" autocapitalize="off" autocomplete="off">
+      </label>
+      <label class="check">
+        <input id="remember" type="checkbox">
+        <span>Remember on this device <small class="muted">(otherwise it is forgotten when the tab closes)</small></span>
+      </label>
+      <p id="connect-msg" class="note" data-kind="bad" role="alert" hidden></p>
+      <button class="btn primary" type="submit" id="connect-btn">Connect</button>
+    </form>
+  </main>
+
+  <main id="app" class="layout" hidden>
+    <aside class="rail">
+      <section class="card" aria-labelledby="h-search">
+        <div class="card-head"><h2 id="h-search">New search</h2></div>
+        <form id="search-form" novalidate>
+          <fieldset class="group">
+            <legend>What to look for</legend>
+            <div id="query-list" class="queries"></div>
+            <button type="button" class="btn ghost small" id="add-query">+ Add another query</button>
+            <p class="hint">Each query runs on every selected source. Up to 20.</p>
+          </fieldset>
+
+          <fieldset class="group">
+            <legend>Sources</legend>
+            <div id="source-list" class="sources"></div>
+          </fieldset>
+
+          <div class="row2">
+            <label class="field">
+              <span>Posted within</span>
+              <select id="posted-within">
+                <option value="">Any time</option>
+                <option value="86400">Past 24 hours</option>
+                <option value="259200">Past 3 days</option>
+                <option value="604800" selected>Past week</option>
+                <option value="1209600">Past 2 weeks</option>
+                <option value="2592000">Past month</option>
+                <option value="7776000">Past 90 days</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>Jobs per query</span>
+              <input id="limit" type="number" min="1" max="1000" step="1" value="50" inputmode="numeric">
+            </label>
+          </div>
+          <p class="hint" id="limit-hint"></p>
+
+          <fieldset class="group">
+            <legend>Work type <span class="muted">(none = any)</span></legend>
+            <div class="chips" id="work-types" role="group" aria-label="Work type">
+              <button type="button" class="pick" data-value="onsite" aria-pressed="false">On-site</button>
+              <button type="button" class="pick" data-value="hybrid" aria-pressed="false">Hybrid</button>
+              <button type="button" class="pick" data-value="remote" aria-pressed="false">Remote</button>
+            </div>
+          </fieldset>
+
+          <label class="check">
+            <input id="fetch-details" type="checkbox" checked>
+            <span>Open every posting for its description <small class="muted">(slower; turn off for a quick card-only list)</small></span>
+          </label>
+
+          <p id="form-msg" class="note" data-kind="bad" role="alert" hidden></p>
+          <button class="btn primary wide" type="submit" id="start-btn">Start search</button>
+
+          <details class="preview">
+            <summary>Show as an API call</summary>
+            <p class="hint">This is exactly what the button sends. Use it from your own code.</p>
+            <pre id="api-preview" class="code" tabindex="0"></pre>
+            <button type="button" class="btn ghost small" id="copy-preview">Copy</button>
+          </details>
+        </form>
+      </section>
+
+      <section class="card" aria-labelledby="h-history">
+        <div class="card-head"><h2 id="h-history">Recent searches</h2></div>
+        <ul id="history" class="history"></ul>
+        <p id="history-empty" class="muted small">Searches you start here show up for a while. The agent keeps each one for about an hour after it finishes.</p>
+      </section>
+
+      <section class="card" aria-labelledby="h-agent">
+        <div class="card-head">
+          <h2 id="h-agent">Agent</h2>
+          <button type="button" class="btn ghost small" id="refresh-agent">Refresh</button>
+        </div>
+        <dl id="agent-stats" class="kv"></dl>
+        <div id="agent-sources" class="agent-sources"></div>
+        <p class="small"><a href="/docs" target="_blank" rel="noopener">Interactive API docs</a> · <a href="/openapi.json" target="_blank" rel="noopener">OpenAPI</a></p>
+      </section>
+    </aside>
+
+    <section class="stage">
+      <section class="card run" id="run-card" aria-labelledby="h-run" data-status="idle">
+        <div class="run-radar">
+          <div class="radar" id="radar" data-running="false" aria-hidden="true"></div>
+        </div>
+        <div class="run-body">
+          <div class="card-head">
+            <h2 id="h-run">Search</h2>
+            <span id="run-status" class="status" data-status="idle">Idle</span>
+          </div>
+          <p id="run-message" class="muted" aria-live="polite">Start a search and the jobs appear here as the agent finds them.</p>
+
+          <div class="figures" id="run-figures" hidden>
+            <div><b id="fig-jobs" class="mono">0</b><span>jobs found</span></div>
+            <div><b id="fig-time" class="mono">0:00</b><span>elapsed</span></div>
+            <div><b id="fig-id" class="mono small-id">-</b><span>search id</span></div>
+          </div>
+
+          <ul id="progress" class="progress"></ul>
+          <ul id="run-errors" class="errors" hidden></ul>
+
+          <div class="actions" id="run-actions" hidden>
+            <button type="button" class="btn danger" id="cancel-btn" hidden>Cancel search</button>
+            <button type="button" class="btn ghost" id="edit-btn">Edit as new search</button>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="results-card" aria-labelledby="h-results" hidden>
+        <div class="card-head">
+          <h2 id="h-results">Results <span id="results-count" class="muted mono"></span></h2>
+          <div class="actions">
+            <button type="button" class="btn ghost small" id="dl-csv">Download CSV</button>
+            <button type="button" class="btn ghost small" id="dl-json">Download JSON</button>
+          </div>
+        </div>
+
+        <div class="toolbar">
+          <input id="filter-text" type="search" placeholder="Filter by title, company, place or description" aria-label="Filter results">
+          <select id="filter-source" aria-label="Show jobs from"></select>
+          <select id="sort" aria-label="Sort by">
+            <option value="arrival">Order found</option>
+            <option value="newest">Newest first</option>
+            <option value="company">Company A to Z</option>
+            <option value="title">Title A to Z</option>
+          </select>
+        </div>
+
+        <ol id="jobs" class="jobs"></ol>
+        <p id="jobs-empty" class="empty" hidden></p>
+
+        <div class="foot">
+          <span id="range" class="muted small mono" role="status"></span>
+          <div class="foot-ctl">
+            <select id="page-size" aria-label="Jobs per page">
+              <option value="10">10 per page</option>
+              <option value="25" selected>25 per page</option>
+              <option value="50">50 per page</option>
+              <option value="100">100 per page</option>
+            </select>
+            <nav id="pager" class="pager" aria-label="Result pages"></nav>
+          </div>
+        </div>
+      </section>
+    </section>
+  </main>
+
+  <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
+
+  <template id="tpl-query">
+    <div class="query">
+      <label class="field">
+        <span>Keywords</span>
+        <input type="text" class="q-keywords" maxlength="200" placeholder="e.g. react developer" autocomplete="off">
+      </label>
+      <label class="field">
+        <span>Place <small class="muted">(optional)</small></span>
+        <input type="text" class="q-location" maxlength="200" placeholder="e.g. Egypt" autocomplete="off">
+      </label>
+      <button type="button" class="btn ghost small q-remove" aria-label="Remove this query">Remove</button>
+    </div>
+  </template>
+</body>
+</html>
