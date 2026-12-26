@@ -40,6 +40,7 @@ class Settings(BaseSettings):
     host_concurrency: int = 2
     max_retries: int = 3
     retry_backoff_seconds: float = 2.0
+    block_cooldown_seconds: float = 120.0  # after a site blocks us, send it nothing for this long (0 = never pause)
 
     # runs
     max_concurrent_runs: int = 2

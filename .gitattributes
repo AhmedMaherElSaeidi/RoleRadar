@@ -1,0 +1,2 @@
+# Windows batch files break if their lines end with LF only, so always check them out with CRLF.
+*.bat text eol=crlf

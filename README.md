@@ -49,6 +49,14 @@ The page is plain HTML, CSS and JavaScript with no dependencies and nothing load
 strict Content-Security-Policy. Job text from the web is only ever shown as text. Set `AGENT_UI_ENABLED=false` to turn
 it off.
 
+## If a site blocks the agent
+
+LinkedIn in particular refuses automated visitors, especially from cloud servers and when many postings are opened. When that
+happens the agent says so (`Blocked: ...`), leaves that site alone for a couple of minutes, and keeps the jobs it had
+already found. Press **Check sources** in the web UI to see which sites answer right now. What helps is in
+[docs/API.md](docs/API.md#troubleshooting-blocked-errors): wait, ask for less (turn off *Open every posting*), use the other
+sources meanwhile, and run it from your own computer rather than a server.
+
 ## API
 
 The full guide, with every field, error, status and runnable examples in curl, JavaScript and Python, is in
@@ -128,6 +136,7 @@ All via `AGENT_*` environment variables; see `.env.example`.
 | `AGENT_API_KEYS` | none | Required (comma separated), unless `AGENT_AUTH_DISABLED=true`. |
 | `AGENT_CORS_ORIGINS` | none | Origins allowed to call from a browser, e.g. your Huntly site. |
 | `AGENT_UI_ENABLED` | true | Serve the web UI at `/ui/`. |
+| `AGENT_BLOCK_COOLDOWN_SECONDS` | 120 | After a site blocks the agent, send it nothing for this long (0 = never pause). |
 | `AGENT_ENABLED_SOURCES` | all three | Which sites run. |
 | `AGENT_MIN_DELAY_SECONDS` | 1.0 | Pause between requests to one site. |
 | `AGENT_PROXY_URL` | none | Outgoing proxy. |

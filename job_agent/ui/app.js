@@ -37,11 +37,17 @@
   const FINISHED = new Set(["succeeded", "partial", "failed", "cancelled"]);
   const STATUS_TEXT = { idle: "Idle", queued: "Queued", running: "Searching", succeeded: "Done", partial: "Done, with problems", failed: "Failed", cancelled: "Cancelled" };
   const MAX_BLIPS = 120;
+  const BLOCK_HELP =
+    "A site refused or throttled the agent. That is the site protecting itself, not a fault in your search, and the agent " +
+    "now leaves that site alone for a couple of minutes by itself. It helps to wait a few minutes, search fewer queries at " +
+    "once, turn off “Open every posting”, and use the other sources meanwhile. “Check sources” (in the Agent box) shows which " +
+    "sites answer right now.";
 
   const state = {
     key: "",
     authless: false,
     sources: [],
+    checks: {}, // result of "Check sources", by source name
     run: null, // { id, info, jobs, offset, newIds, polling, token }
     view: { text: "", source: "all", sort: "arrival", page: 1, pageSize: 25 },
   };
@@ -229,6 +235,7 @@
     $("#cancel-btn").addEventListener("click", cancelRun);
     $("#edit-btn").addEventListener("click", () => { if (state.run) fillForm(state.run.info.request); });
     $("#refresh-agent").addEventListener("click", refreshAgent);
+    $("#check-sources").addEventListener("click", checkSources);
     $("#dl-json").addEventListener("click", downloadJson);
     $("#dl-csv").addEventListener("click", downloadCsv);
 
@@ -371,6 +378,7 @@
     $("#run-figures").hidden = true;
     $("#progress").replaceChildren();
     $("#run-errors").hidden = true;
+    $("#run-hint").hidden = true;
     $("#run-actions").hidden = true;
     $("#results-card").hidden = true;
   }
@@ -538,6 +546,9 @@
     const errors = $("#run-errors");
     errors.replaceChildren(...info.errors.map((e) => h("li", {}, h("b", { text: e.source }), e.query ? ` (${e.query})` : "", ": ", e.message)));
     errors.hidden = !info.errors.length;
+    const blocked = info.errors.some((e) => /^blocked/i.test(e.message));
+    $("#run-hint").textContent = blocked ? BLOCK_HELP : "";
+    $("#run-hint").hidden = !blocked;
 
     $("#run-actions").hidden = false;
     $("#cancel-btn").hidden = !live;
@@ -746,6 +757,54 @@
   }
 
   // ---------- agent panel ----------
+  function renderAgentSources() {
+    $("#agent-sources").replaceChildren(...state.sources.map((s) => {
+      const check = state.checks[s.name];
+      return h("p", {}, h("b", { text: s.label }), `: ${s.notes}`,
+        check ? h("span", { class: "src-check", "data-state": check.state, text: check.text }) : null);
+    }));
+  }
+
+  /** What a finished one-request test search says about a site. */
+  function verdict(info) {
+    if (!FINISHED.has(info.status)) return { state: "bad", text: "Still waiting after a minute. Try again." };
+    const error = info.errors[0];
+    if (error) {
+      const blocked = /^blocked/i.test(error.message);
+      return { state: blocked ? "blocked" : "bad", text: `${blocked ? "Blocked right now" : "Failed"}: ${error.message.replace(/^blocked:\s*/i, "")}` };
+    }
+    return info.jobCount
+      ? { state: "ok", text: `Working: it answered and found ${info.jobCount} ${info.jobCount === 1 ? "job" : "jobs"}.` }
+      : { state: "ok", text: "Reachable, but it found nothing for “developer”." };
+  }
+
+  /** One tiny search per site (a single keyword, one job, no posting pages), to see who answers right now. */
+  async function checkSources() {
+    const button = $("#check-sources");
+    button.disabled = true;
+    state.checks = {};
+    try {
+      for (const source of state.sources) {
+        state.checks[source.name] = { state: "checking", text: "Checking…" };
+        renderAgentSources();
+        try {
+          let info = await api("/v1/searches", { method: "POST", body: { queries: [{ keywords: "developer" }], sources: [source.name], limitPerQuery: 1, fetchDetails: false } });
+          for (let i = 0; i < 90 && !FINISHED.has(info.status); i++) {
+            await new Promise((r) => setTimeout(r, 700));
+            info = await api(`/v1/searches/${info.id}`);
+          }
+          state.checks[source.name] = verdict(info);
+        } catch (error) {
+          if (error.status === 401) return showGate("Your key was rejected. Connect again.");
+          state.checks[source.name] = { state: "bad", text: error.message };
+        }
+        renderAgentSources();
+      }
+    } finally {
+      button.disabled = false;
+    }
+  }
+
   async function refreshAgent() {
     const stats = $("#agent-stats");
     try {
@@ -755,7 +814,7 @@
       for (const [name, count] of Object.entries(data.runs)) rows.push([`Searches ${name}`, count]);
       for (const [name, count] of Object.entries(data.requests)) rows.push([`Requests: ${name}`, count]);
       stats.replaceChildren(...rows.flatMap(([k, v]) => [h("dt", { text: k }), h("dd", { text: String(v) })]));
-      $("#agent-sources").replaceChildren(...sources.map((s) => h("p", {}, h("b", { text: s.label }), `: ${s.notes}`)));
+      renderAgentSources();
     } catch (error) {
       if (error.status === 401) return showGate("Your key was rejected. Connect again.");
       stats.replaceChildren(h("dt", { text: "Status" }), h("dd", { text: error.message }));

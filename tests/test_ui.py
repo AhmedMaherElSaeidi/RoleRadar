@@ -5,10 +5,15 @@ import httpx
 import pytest
 
 from job_agent.cache import JobCache
+from job_agent.config import Settings
 from job_agent.http import Fetcher
 from job_agent.main import UI_DIR, create_app
 
-from .conftest import make_settings
+
+def make_settings(**kw):
+    base = dict(api_keys="k1", database_path=":memory:", min_delay_seconds=0, delay_jitter_seconds=0,
+                retry_backoff_seconds=0, _env_file=None)
+    return Settings(**{**base, **kw})
 
 
 @pytest.fixture

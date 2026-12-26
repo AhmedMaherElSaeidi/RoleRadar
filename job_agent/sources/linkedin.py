@@ -2,6 +2,7 @@ import asyncio
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from urllib.parse import urlsplit
 
 from bs4 import BeautifulSoup
 
@@ -16,6 +17,13 @@ DETAIL_URL = "https://www.linkedin.com/jobs-guest/jobs/api/jobPosting/{id}"
 WORK_TYPE = {"onsite": "1", "remote": "2", "hybrid": "3"}
 RESULT_CAP = 1000  # LinkedIn serves nothing past roughly this many results per search
 DETAIL_CONCURRENCY = 3
+
+# When LinkedIn does not want to talk to us it often does not say "429": it sends us to a login or
+# verification page instead. That page is a normal-looking 200, so it has to be recognised or the search
+# would end as "found nothing".
+CHALLENGE_PATHS = ("/authwall", "/checkpoint", "/uas/login", "/login")
+CHALLENGE_WORDS = ("authwall", "captcha", "security verification", "verify you are not a robot")
+REDIRECTS = (301, 302, 303, 307, 308)
 
 
 @dataclass
@@ -34,6 +42,27 @@ class Detail:
     seniority: str = ""
     employment: str = ""
     applicants: str = ""
+
+
+def challenge_reason(resp) -> str | None:
+    """Why this answer is a login/verification wall rather than data, or None when it looks like data."""
+    try:
+        path = urlsplit(str(resp.url)).path.lower()
+    except Exception:  # a response built without its request has no url
+        path = ""
+    if any(path.startswith(p) for p in CHALLENGE_PATHS):
+        return "sent the agent to a login page"
+    if resp.status_code in REDIRECTS:
+        where = urlsplit(resp.headers.get("location", "")).path.lower()
+        if any(where.startswith(p) for p in CHALLENGE_PATHS):
+            return "redirected the agent to a login page"
+    return None
+
+
+def looks_like_challenge_page(html: str) -> bool:
+    """A page with no postings that is really a verification page. Only checked when no cards were found."""
+    head = html[:20000].lower()
+    return any(word in head for word in CHALLENGE_WORDS)
 
 
 def _text(node) -> str:
@@ -113,12 +142,15 @@ class LinkedInSource(Source):
         start = 0
         while len(seen) < request.limit_per_query and start < RESULT_CAP:
             resp = await ctx.fetcher.get(SEARCH_URL, params={**params, "start": str(start)})
+            self._refuse_if_walled(resp, ctx)
             if resp.status_code in (400, 404):
                 break  # past the last page
             if resp.status_code != 200:
                 raise FetchError(f"LinkedIn search answered HTTP {resp.status_code}")
             cards = parse_cards(resp.text)
             if not cards:
+                if looks_like_challenge_page(resp.text):
+                    self._refuse(ctx, "showed a verification page instead of results")
                 break
             start += len(cards)
 
@@ -134,23 +166,45 @@ class LinkedInSource(Source):
             if problem:
                 raise problem
 
+    @staticmethod
+    def _refuse(ctx: SourceContext, why: str):
+        """The site is refusing us: leave it alone for a while and report it as a block."""
+        host = urlsplit(SEARCH_URL).hostname or ""
+        seconds = ctx.fetcher.pause_host(host)
+        note = f". Pausing requests to this site for {seconds:.0f}s" if seconds else ""
+        raise BlockedError(f"{host}: LinkedIn {why}{note}")
+
+    def _refuse_if_walled(self, resp, ctx: SourceContext) -> None:
+        why = challenge_reason(resp)
+        if why:
+            self._refuse(ctx, why)
+
     async def _open(self, cards: list[Card], request: SearchRequest, ctx: SourceContext):
-        """Turns a page of cards into jobs. Returns (jobs, first_blocking_error_or_None)."""
+        """Turns a page of cards into jobs. Returns (jobs, first_blocking_error_or_None).
+
+        Every card becomes a job. If LinkedIn refuses a posting page, the card data (title, company, place, link)
+        is kept without the description, and no further posting pages are requested.
+        """
         gate = asyncio.Semaphore(DETAIL_CONCURRENCY)
         ttl = ctx.settings.detail_cache_ttl_seconds
+        blocked: list[BlockedError] = []
 
         async def one(card: Card) -> Job:
             cached = await ctx.cache.get(f"linkedin:{card.id}", ttl)
             if cached:
                 return cached
             job = _job_from_card(card)
-            if not request.fetch_details:
+            if not request.fetch_details or blocked:
                 return job
             async with gate:
+                if blocked:  # another posting was refused while this one waited for its turn
+                    return job
                 try:
                     resp = await ctx.fetcher.get(DETAIL_URL.format(id=card.id))
-                except BlockedError:
-                    raise
+                    self._refuse_if_walled(resp, ctx)
+                except BlockedError as exc:
+                    blocked.append(exc)
+                    return job
                 except FetchError:
                     return job  # keep the card data, try the description another time
             if resp.status_code == 200:
@@ -166,4 +220,6 @@ class LinkedInSource(Source):
         results = await asyncio.gather(*(one(c) for c in cards), return_exceptions=True)
         jobs = [r for r in results if isinstance(r, Job)]
         problem = next((r for r in results if isinstance(r, Exception)), None)
+        if blocked:
+            problem = BlockedError(f"{blocked[0]}. Jobs found so far were kept, some without their description")
         return jobs, problem

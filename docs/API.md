@@ -494,10 +494,23 @@ changes nothing there.
 
 ### Politeness and blocking
 
-The agent pauses between requests to the same site (`AGENT_MIN_DELAY_SECONDS`), retries with backoff and uses no
-logins or cookies. Sites can still refuse it, LinkedIn most of all. A refusal shows up as an `errors` entry that
-starts with `Blocked:`, and the search ends as `partial` (or `failed` if nothing came back). Behind a datacenter
-address, set `AGENT_PROXY_URL`.
+The agent pauses between requests to the same site (`AGENT_MIN_DELAY_SECONDS`), retries with backoff (and obeys a
+`Retry-After` header), uses no logins or cookies, and keeps an on-disk cache so it never opens the same posting twice
+in a week. Sites can still refuse it, LinkedIn most of all. What happens then:
+
+- **It says so.** A refusal shows up in the run's `errors` as a message starting with `Blocked:`, naming the site and
+  the reason (`HTTP 429`, or `LinkedIn sent the agent to a login page`). The search ends as `partial` (some jobs) or
+  `failed` (none). A login or verification page is recognised as a refusal, not mistaken for "no results".
+- **It backs off.** The agent stops sending anything to that site for `AGENT_BLOCK_COOLDOWN_SECONDS` (default 120).
+  Further searches in that time fail at once with `paused for another Ns`, instead of prolonging the block. Other
+  sites are not affected. Set it to `0` to turn the pause off.
+- **It keeps what it found.** On LinkedIn, if the posting pages are refused but the result list worked, every job from
+  the list is kept (title, company, place, date, link) and only the descriptions are missing. Run the same search later
+  and the postings it did open are served from the cache.
+
+No setting can guarantee a site will answer. LinkedIn's terms of use do not allow automated access, and it blocks
+datacenter addresses and heavy use quickly. The agent is built for light, personal searches.
+See [Troubleshooting](#troubleshooting-blocked-errors) for what helps.
 
 ### Restarts
 
@@ -523,10 +536,37 @@ Environment variables, all prefixed `AGENT_` (also read from a `.env` file). See
 | `AGENT_MIN_DELAY_SECONDS` / `AGENT_DELAY_JITTER_SECONDS` | 1.0 / 0.5 | Pause between requests to one host, plus a random extra. |
 | `AGENT_HOST_CONCURRENCY` | 2 | Requests in flight to one host. |
 | `AGENT_MAX_RETRIES` / `AGENT_RETRY_BACKOFF_SECONDS` | 3 / 2.0 | Retries on failures and throttling. |
+| `AGENT_BLOCK_COOLDOWN_SECONDS` | 120 | After a site blocks the agent, send it nothing for this long. `0` turns the pause off. |
 | `AGENT_MAX_CONCURRENT_RUNS` | 2 | Searches running at once. |
 | `AGENT_MAX_STORED_RUNS` / `AGENT_RUN_TTL_SECONDS` | 100 / 3600 | How many searches are kept and for how long. |
 | `AGENT_MAX_JOBS_PER_RUN` | 5000 | Cap on jobs in one search. |
 | `AGENT_LOG_LEVEL` | `INFO` | Logging level. |
+
+## Troubleshooting: "Blocked" errors
+
+A `Blocked:` error means the site refused or throttled the agent. It is the site protecting itself, not a fault in your
+request. Things that help, roughly in order:
+
+1. **Find out who answers right now.** In the web UI, press **Check sources** in the Agent box. It sends one tiny
+   request to each site and tells you which ones work and which are blocked, with the exact reason.
+2. **Wait a few minutes.** Blocks on light use usually pass. The agent already leaves the site alone for
+   `AGENT_BLOCK_COOLDOWN_SECONDS`; searching again before that ends fails immediately by design.
+3. **Ask for less.** Fewer queries per search, a lower `limitPerQuery`, and `"fetchDetails": false` (the UI's
+   "Open every posting" box). Opening each posting is one extra request per job, which is what most often trips
+   LinkedIn. You still get title, company, place, date and link, and you can search again later for descriptions.
+4. **Use the other sources meanwhile.** Remotive and Remote OK publish open JSON feeds, so they are much less likely to refuse the agent.
+5. **Run it from your own computer** on your normal home connection. Cloud and datacenter addresses are blocked far
+   more often than home ones.
+
+What each message means:
+
+| Message contains | Meaning |
+| --- | --- |
+| `HTTP 429` | Too many requests. Wait, then ask for less. |
+| `HTTP 999` or `HTTP 403` | The site flagged the agent as automated. Same advice; if it persists from your connection, that site is not usable from there. |
+| `sent the agent to a login page` / `showed a verification page` | LinkedIn wants a login or a human check. The agent will not log in or solve checks. |
+| `paused for another Ns` | An earlier refusal started the cool-down. Nothing was sent. |
+| `Jobs found so far were kept` | The list worked but the posting pages were refused, so some jobs have no description. |
 
 ## The built-in web UI
 
@@ -541,7 +581,8 @@ Open the server's address in a browser (`http://localhost:8000/`). It redirects 
    *Cancel search* button.
 4. **Work with the results**: filter by text or source, sort, page through them, expand descriptions, open the
    posting, or download everything as CSV or JSON.
-5. **Recent searches** (kept in the browser) reopen a finished search, and *Edit as new search* loads a past
+5. **Check sources** (Agent box) tests each site with one tiny request, and a search that hits a block explains what to try.
+6. **Recent searches** (kept in the browser) reopen a finished search, and *Edit as new search* loads a past
    request back into the form. The server keeps a search for about an hour after it finishes.
 
 The UI is plain HTML, CSS and JavaScript served by the agent itself: no build step, nothing loaded from other sites,

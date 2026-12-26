@@ -37,6 +37,7 @@ class Fetcher:
         self._s = settings
         self._hosts: dict[str, _HostState] = {}
         self._cache: dict[tuple, tuple[float, httpx.Response]] = {}
+        self._paused_until: dict[str, float] = {}  # host -> time.monotonic() until which we leave it alone
         self.stats: Counter[str] = Counter()
         headers = {
             "User-Agent": settings.user_agent,
@@ -73,6 +74,20 @@ class Fetcher:
             return await self._curl.get(url, params=params, headers={**self._headers, **(headers or {})})
         return await self._client.get(url, params=params, headers=headers)
 
+    def pause_remaining(self, host: str) -> float:
+        """Seconds left before we send this host anything again (0 when it is not paused)."""
+        return max(0.0, self._paused_until.get(host, 0.0) - time.monotonic())
+
+    def pause_host(self, host: str) -> float:
+        """Stop sending requests to `host` for `block_cooldown_seconds`. Returns how long it is paused.
+
+        A site that has just refused us stays suspicious for a while: carrying on only makes the block last longer.
+        """
+        seconds = self._s.block_cooldown_seconds
+        if seconds > 0:
+            self._paused_until[host] = time.monotonic() + seconds
+        return max(0.0, seconds)
+
     async def _pace(self, state: _HostState) -> None:
         loop = asyncio.get_running_loop()
         async with state.lock:
@@ -96,6 +111,10 @@ class Fetcher:
                 return hit[1]
 
         host = urlsplit(url).hostname or ""
+        paused = self.pause_remaining(host)
+        if paused > 0:
+            self.stats["paused"] += 1
+            raise BlockedError(f"{host}: paused for another {paused:.0f}s after refusing us, so it can calm down")
         state = self._hosts.setdefault(host, _HostState(self._s.host_concurrency))
         problem, blocked = "no attempt made", False
 
@@ -129,4 +148,8 @@ class Fetcher:
 
         self.stats["blocked" if blocked else "errors"] += 1
         log.warning("giving up on %s: %s", url, problem)
-        raise (BlockedError if blocked else FetchError)(f"{host}: {problem}")
+        if blocked:
+            seconds = self.pause_host(host)
+            note = f". Pausing requests to this site for {seconds:.0f}s" if seconds else ""
+            raise BlockedError(f"{host}: {problem}{note}")
+        raise FetchError(f"{host}: {problem}")

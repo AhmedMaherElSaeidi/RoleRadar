@@ -116,7 +116,10 @@
       <section class="card" aria-labelledby="h-agent">
         <div class="card-head">
           <h2 id="h-agent">Agent</h2>
-          <button type="button" class="btn ghost small" id="refresh-agent">Refresh</button>
+          <div class="actions">
+            <button type="button" class="btn ghost small" id="check-sources" title="Sends one tiny request to each site to see whether it answers right now">Check sources</button>
+            <button type="button" class="btn ghost small" id="refresh-agent">Refresh</button>
+          </div>
         </div>
         <dl id="agent-stats" class="kv"></dl>
         <div id="agent-sources" class="agent-sources"></div>
@@ -144,6 +147,7 @@
 
           <ul id="progress" class="progress"></ul>
           <ul id="run-errors" class="errors" hidden></ul>
+          <p id="run-hint" class="note" data-kind="warn" hidden></p>
 
           <div class="actions" id="run-actions" hidden>
             <button type="button" class="btn danger" id="cancel-btn" hidden>Cancel search</button>
