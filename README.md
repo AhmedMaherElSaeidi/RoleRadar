@@ -38,6 +38,31 @@ It runs a tiny real search per source and tells you which work. The parsers were
 public guest markup and the Remotive / Remote OK feeds and are tested with saved samples, but they were not
 run against the live sites while building this, and sites change their markup without notice.
 
+### Generating an API key
+
+The agent does not require a special key format or prefix—any non-empty string listed in `AGENT_API_KEYS`
+(comma-separated, without commas or leading/trailing spaces) is accepted via `Authorization: Bearer <key>` or
+`X-API-Key: <key>`.
+
+Generate a strong random key with Python:
+
+```bash
+python -c "import secrets; print(secrets.token_urlsafe(32))"
+```
+
+You can also add a prefix if you want keys to be easy to recognize (for example,
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`).
+
+Add the generated value to `.env`:
+
+```ini
+AGENT_API_KEYS=your-generated-key
+```
+
+To configure multiple keys (such as one per user or app), separate them with commas (`AGENT_API_KEYS=key1,key2`).
+On Windows, running `start-roleradar.bat` automatically generates and saves a key in `.venv\roleradar-key.txt` if
+neither `AGENT_API_KEYS` nor `.env` already provides one.
+
 ## Web UI
 
 The agent serves its own page at `/` (it redirects to `/ui/`), so there is nothing extra to install or build.
