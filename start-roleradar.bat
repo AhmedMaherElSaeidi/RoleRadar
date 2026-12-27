@@ -107,6 +107,9 @@ if not defined KEYLIST goto fail
 set "KEYSRC=a new key, saved in .venv\roleradar-key.txt"
 
 :key_found
+rem the page is going to be public, so the example key is not accepted
+set "KEYCHECK=,%KEYLIST%,"
+if not "%KEYCHECK:,change-me,=%"=="%KEYCHECK%" goto fail_key
 rem keys in .env are read by the app itself; the others are handed to it here
 if not defined KEYFROMDOTENV set "AGENT_API_KEYS=%KEYLIST%"
 for /f "delims=," %%k in ("%KEYLIST%") do set "SHOWKEY=%%k"
@@ -128,25 +131,58 @@ goto fail
 :port_ok
 
 rem ------------------------------------------------------------
-rem  6. Go
+rem  6. cloudflared (the tunnel program), downloaded on the first run
+rem ------------------------------------------------------------
+set "CF="
+for /f "delims=" %%p in ('where cloudflared 2^>nul') do if not defined CF set "CF=%%p"
+if defined CF goto have_cf
+set "CF=%CD%\.venv\cloudflared.exe"
+if exist "%CF%" goto have_cf
+echo.
+echo  Downloading cloudflared from GitHub (first run only)...
+curl.exe -fL --retry 2 -o "%CF%.part" "https://github.com/cloudflare/cloudflared/releases/latest/download/cloudflared-windows-amd64.exe"
+if errorlevel 1 goto fail_cf
+move /y "%CF%.part" "%CF%" >nul
+if errorlevel 1 goto fail_cf
+
+:have_cf
+set "CFLOG=%CD%\.venv\cloudflared.log"
+if exist "%CFLOG%" del /q "%CFLOG%"
+if exist "%USERPROFILE%\.cloudflared\config.yml" goto warn_cfconfig
+if exist "%USERPROFILE%\.cloudflared\config.yaml" goto warn_cfconfig
+goto go
+
+:warn_cfconfig
+echo.
+echo  WARNING: a config file exists in %USERPROFILE%\.cloudflared
+echo  Quick tunnels do not work with it. If no public link appears,
+echo  rename that file and run this again.
+
+:go
+rem ------------------------------------------------------------
+rem  7. Go
 rem ------------------------------------------------------------
 echo.
 echo  ------------------------------------------------------------
 echo   RoleRadar is starting.
 echo.
-echo   Address:   http://localhost:%PORT%/
+echo   Local:     http://localhost:%PORT%/
+echo   Public:    the trycloudflare.com link appears below in a moment
 echo   API key:   %SHOWKEY%
 echo              (already copied to your clipboard, so just paste it in the page)
 echo   Key from:  %KEYSRC%
 echo.
 echo   Your browser opens by itself in a moment.
 echo   Leave this window open while you use RoleRadar.
-echo   Close it, or press Ctrl+C, to stop.
+echo   Close it, or press Ctrl+C, to stop (this also closes the public link).
+echo   Anyone with the public link AND the API key can use your app.
 echo  ------------------------------------------------------------
 echo.
 
-rem wait until the server answers, then open the browser
-start "" powershell -NoProfile -WindowStyle Hidden -Command "for($i=0;$i -lt 60;$i++){try{Invoke-WebRequest -UseBasicParsing 'http://127.0.0.1:%PORT%/healthz' -TimeoutSec 1 | Out-Null;break}catch{Start-Sleep -Milliseconds 500}};Start-Process 'http://localhost:%PORT%/'"
+rem In the background: wait for the server, open the browser, start the tunnel,
+rem print the public link, and close the tunnel when the server stops.
+rem (start /b keeps it in this window, so closing the window stops everything)
+start "" /b powershell -NoProfile -Command "$ok=$false; for($i=0;$i -lt 60;$i++){try{Invoke-WebRequest -UseBasicParsing ('http://127.0.0.1:'+$env:PORT+'/healthz') -TimeoutSec 1 | Out-Null;$ok=$true;break}catch{Start-Sleep -Milliseconds 500}}; Start-Process ('http://localhost:'+$env:PORT+'/'); if(-not $ok){Write-Host ' The server did not answer, so no tunnel was opened.';exit}; $c=Start-Process -FilePath $env:CF -ArgumentList 'tunnel','--no-autoupdate','--url',('http://127.0.0.1:'+$env:PORT) -NoNewWindow -RedirectStandardError $env:CFLOG -PassThru; $u=$null;$n=0; while(-not $c.HasExited){Start-Sleep -Seconds 1;$n++;if(-not (Get-NetTCPConnection -LocalPort $env:PORT -State Listen -ErrorAction SilentlyContinue)){Stop-Process -Id $c.Id -Force;exit};if(-not $u){$m=Select-String -Path $env:CFLOG -Pattern 'https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com' -ErrorAction SilentlyContinue | Select-Object -First 1;if($m){$u=$m.Matches[0].Value;Write-Host '';Write-Host (' PUBLIC LINK:  '+$u) -ForegroundColor Green;Write-Host ' It can take a few seconds before it opens. It changes on every run.';Write-Host ''}elseif($n -eq 45){Write-Host (' No public link yet. See '+$env:CFLOG)}}}; Write-Host (' The tunnel stopped. See '+$env:CFLOG)"
 
 "%VPY%" -m uvicorn job_agent.main:create_app --factory --host 127.0.0.1 --port %PORT%
 
@@ -159,6 +195,18 @@ exit /b 0
 :fail_venv
 echo.
 echo  Could not create the Python environment.
+goto fail
+
+:fail_key
+echo.
+echo  "change-me" is not a safe API key for a public link.
+echo  Set a long random value in AGENT_API_KEYS, or remove it.
+goto fail
+
+:fail_cf
+echo.
+echo  Could not download cloudflared. Check your internet connection, or
+echo  install it with:  winget install --id Cloudflare.cloudflared
 goto fail
 
 :fail_pip
