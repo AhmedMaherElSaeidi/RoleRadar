@@ -69,9 +69,14 @@ class Fetcher:
         if self._curl:
             await self._curl.close()
 
-    async def _send(self, url: str, params: dict | None, headers: dict | None):
+    async def _send(self, url: str, params: dict | None, headers: dict | None, json_body: dict | None):
         if self._curl:
-            return await self._curl.get(url, params=params, headers={**self._headers, **(headers or {})})
+            merged = {**self._headers, **(headers or {})}
+            if json_body is not None:
+                return await self._curl.post(url, params=params, headers=merged, json=json_body)
+            return await self._curl.get(url, params=params, headers=merged)
+        if json_body is not None:
+            return await self._client.post(url, params=params, headers=headers, json=json_body)
         return await self._client.get(url, params=params, headers=headers)
 
     def pause_remaining(self, host: str) -> float:
@@ -98,12 +103,22 @@ class Fetcher:
         if wait > 0:
             await asyncio.sleep(wait)
 
-    async def get(self, url: str, *, params: dict | None = None, headers: dict | None = None, cache_ttl: float = 0.0):
+    async def get(
+        self,
+        url: str,
+        *,
+        params: dict | None = None,
+        headers: dict | None = None,
+        cache_ttl: float = 0.0,
+        json_body: dict | None = None,  # when given, the request is a POST (never cached)
+    ):
         """GET with retries. Returns any response below 500 that is not a block; callers check the status code.
 
         Raises BlockedError when the site keeps refusing us, FetchError for other failures.
         """
         key = (url, tuple(sorted((params or {}).items())))
+        if json_body is not None:
+            cache_ttl = 0.0
         if cache_ttl:
             hit = self._cache.get(key)
             if hit and hit[0] > time.monotonic():
@@ -125,7 +140,7 @@ class Fetcher:
                 self.stats["requests"] += 1
                 self.stats[f"requests:{host}"] += 1
                 try:
-                    resp = await self._send(url, params, headers)
+                    resp = await self._send(url, params, headers, json_body)
                 except Exception as exc:  # transport level: DNS, timeout, reset ...
                     problem, blocked = f"{type(exc).__name__}: {exc}", False
                 else:

@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     ui_enabled: bool = True  # serve the built-in web page at /ui/ (it still needs an API key to do anything)
 
     # sources
-    enabled_sources: str = "linkedin,remotive,remoteok"
+    enabled_sources: str = "linkedin,wuzzuf,bayt,workable,remotive,remoteok"
 
     # storage
     database_path: str = "data/cache.db"

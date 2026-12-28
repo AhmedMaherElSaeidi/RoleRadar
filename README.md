@@ -4,7 +4,7 @@ A small service that scrapes job sites and serves the results over a REST API. I
 Apify as a second way for Huntly to get jobs: same job fields, same "start a search, then poll for results"
 pattern, but you run it yourself.
 
-- **Sources:** LinkedIn (public guest pages), Remotive, Remote OK. Adding a site is one small file.
+- **Sources:** LinkedIn (public guest pages), Wuzzuf, Bayt, Workable, Remotive, Remote OK. Adding a site is one small file.
 - **Results stream in:** poll `/jobs?offset=N` while a search runs and receive only what is new.
 - **Skips what it already opened:** a posting that was scraped before is served from a local SQLite cache
   instead of being requested again. This is what keeps repeat searches fast and lowers the block risk.
@@ -131,8 +131,11 @@ The posting cache survives restarts.
 | `remotive` | Their public JSON API | Remote only. Responses cached 6 h because they ask API users to keep requests rare. A place name matches postings open to that place or to the whole world. |
 | `remoteok` | Their public JSON feed | Remote only. One request per 15 min serves every query. Links point to remoteok.com, as their terms require. |
 
-Not included: Indeed and Glassdoor (aggressive bot protection) and Wuzzuf (its pages use generated CSS class
-names that need checking against the live site). To add one, subclass `Source` in `job_agent/sources/`, yield
+| `wuzzuf` | The JSON endpoints behind wuzzuf.net | Egypt and MENA. Location is matched against the posting's city and country (English names). |
+| `bayt` | Public search and job pages | Middle East. Write the location as `City, Country` or just the country. Bot protection may block it. |
+| `workable` | The JSON search behind jobs.workable.com | Employers that hire through Workable. Their terms limit it to looking for and applying to jobs. |
+
+Not included: Indeed and Glassdoor (aggressive bot protection). To add a source, subclass `Source` in `job_agent/sources/`, yield
 `Job` objects from `search()`, and list the class in `sources/__init__.py`.
 
 ## Settings
@@ -145,7 +148,7 @@ All via `AGENT_*` environment variables; see `.env.example`.
 | `AGENT_CORS_ORIGINS` | none | Origins allowed to call from a browser, e.g. your Huntly site. |
 | `AGENT_UI_ENABLED` | true | Serve the web UI at `/ui/`. |
 | `AGENT_BLOCK_COOLDOWN_SECONDS` | 120 | After a site blocks the agent, send it nothing for this long (0 = never pause). |
-| `AGENT_ENABLED_SOURCES` | all three | Which sites run. |
+| `AGENT_ENABLED_SOURCES` | all six | Which sites run. |
 | `AGENT_MIN_DELAY_SECONDS` | 1.0 | Pause between requests to one site. |
 | `AGENT_PROXY_URL` | none | Outgoing proxy. |
 | `AGENT_FETCH_BACKEND` | `httpx` | `curl_cffi` impersonates Chrome's TLS fingerprint (`pip install ".[stealth]"`, or Docker `--build-arg EXTRAS=stealth`). Not exercised by the tests. |
