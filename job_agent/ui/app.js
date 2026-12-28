@@ -47,6 +47,7 @@
     key: "",
     authless: false,
     sources: [],
+    pacing: 1.25, // seconds between two requests to one site (the agent tells us its real value)
     checks: {}, // result of "Check sources", by source name
     run: null, // { id, info, jobs, offset, newIds, polling, token }
     view: { text: "", source: "all", sort: "arrival", page: 1, pageSize: 25 },
@@ -310,11 +311,38 @@
     $("#limit-hint").textContent = ceiling
       ? `At most ${ceiling.toLocaleString()} jobs (${body.queries.length} ${body.queries.length === 1 ? "query" : "queries"} × ${sources} ${sources === 1 ? "source" : "sources"} × ${body.limitPerQuery}). The agent also caps one search at its own limit.`
       : "";
+    renderEstimate(body);
     $("#api-preview").textContent =
       `curl -X POST ${location.origin}/v1/searches \\\n` +
       `  -H "Authorization: Bearer $ROLERADAR_KEY" \\\n` +
       `  -H "Content-Type: application/json" \\\n` +
       `  -d '${JSON.stringify(body, null, 2).replace(/'/g, "'\\''")}'`;
+  }
+
+  const LINKEDIN_PAGE = 10; // postings on one LinkedIn results page
+
+  function duration(seconds) {
+    if (seconds < 90) return `${Math.max(1, Math.round(seconds))} seconds`;
+    const minutes = Math.round(seconds / 60);
+    return minutes < 90 ? `${minutes} minutes` : `${(minutes / 60).toFixed(1)} hours`;
+  }
+
+  /**
+   * How long LinkedIn will take. The agent sends one request at a time to a site, a few seconds apart on purpose,
+   * and different sites run side by side, so LinkedIn (the one that opens every posting) decides how long a search takes.
+   */
+  function renderEstimate(body) {
+    const hint = $("#eta-hint");
+    const chosen = body.sources || state.sources.map((s) => s.name);
+    const valid = body.queries.length && Number.isInteger(body.limitPerQuery) && body.limitPerQuery >= 1;
+    if (!chosen.includes("linkedin") || !valid || state.pacing < 0.2) { hint.hidden = true; return; }
+    const lists = Math.ceil(body.limitPerQuery / LINKEDIN_PAGE);
+    const full = body.queries.length * (lists + (body.fetchDetails ? body.limitPerQuery : 0)) * state.pacing;
+    const quick = body.queries.length * lists * state.pacing;
+    hint.hidden = false;
+    hint.textContent = body.fetchDetails
+      ? `LinkedIn: up to about ${duration(full)}, because every posting is opened one at a time. Without descriptions: about ${duration(quick)}. Postings already cached are skipped.`
+      : `LinkedIn: about ${duration(quick)} (results lists only, no descriptions).`;
   }
 
   async function copyPreview() {
@@ -810,6 +838,8 @@
     try {
       const [data, sources] = await Promise.all([api("/v1/stats"), api("/v1/sources")]);
       state.sources = sources;
+      if (data.pacingSeconds) state.pacing = data.pacingSeconds;
+      updatePreview();
       const rows = [["Cached postings", data.cachedJobs]];
       for (const [name, count] of Object.entries(data.runs)) rows.push([`Searches ${name}`, count]);
       for (const [name, count] of Object.entries(data.requests)) rows.push([`Requests: ${name}`, count]);

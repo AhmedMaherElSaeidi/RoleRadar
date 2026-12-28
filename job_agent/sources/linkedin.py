@@ -160,11 +160,11 @@ class LinkedInSource(Source):
                     fresh.append(card)
             seen.update(c.id for c in fresh)
 
-            jobs, problem = await self._open(fresh, request, ctx)
-            for job in jobs:
+            problems: list[Exception] = []
+            async for job in self._open(fresh, request, ctx, problems):
                 yield job
-            if problem:
-                raise problem
+            if problems:
+                raise problems[0]
 
     @staticmethod
     def _refuse(ctx: SourceContext, why: str):
@@ -179,11 +179,13 @@ class LinkedInSource(Source):
         if why:
             self._refuse(ctx, why)
 
-    async def _open(self, cards: list[Card], request: SearchRequest, ctx: SourceContext):
-        """Turns a page of cards into jobs. Returns (jobs, first_blocking_error_or_None).
+    async def _open(self, cards: list[Card], request: SearchRequest, ctx: SourceContext, problems: list):
+        """Yields one job per card, each as soon as it is ready: at once for postings already in the cache, and
+        for the rest as soon as their own page arrives (not when the slowest of the page's postings does).
 
-        Every card becomes a job. If LinkedIn refuses a posting page, the card data (title, company, place, link)
-        is kept without the description, and no further posting pages are requested.
+        If LinkedIn refuses a posting page, the card data (title, company, place, link) is kept without the
+        description, no further posting pages are requested, and the refusal is added to `problems`
+        for the caller to raise once the page's jobs have been delivered.
         """
         gate = asyncio.Semaphore(DETAIL_CONCURRENCY)
         ttl = ctx.settings.detail_cache_ttl_seconds
@@ -217,9 +219,21 @@ class LinkedInSource(Source):
                     await ctx.cache.put(job)
             return job
 
-        results = await asyncio.gather(*(one(c) for c in cards), return_exceptions=True)
-        jobs = [r for r in results if isinstance(r, Job)]
-        problem = next((r for r in results if isinstance(r, Exception)), None)
+        tasks = [asyncio.ensure_future(one(card)) for card in cards]
+        unexpected: list[Exception] = []
+        try:
+            for finished in asyncio.as_completed(tasks):
+                try:
+                    job = await finished
+                except Exception as exc:  # a bug in parsing one posting must not lose the rest
+                    unexpected.append(exc)
+                    continue
+                yield job
+        finally:  # the caller stopped early (search full, cancelled): do not leave requests running
+            for task in tasks:
+                task.cancel()
+            await asyncio.gather(*tasks, return_exceptions=True)
         if blocked:
-            problem = BlockedError(f"{blocked[0]}. Jobs found so far were kept, some without their description")
-        return jobs, problem
+            problems.append(BlockedError(f"{blocked[0]}. Jobs found so far were kept, some without their description"))
+        elif unexpected:
+            problems.append(unexpected[0])

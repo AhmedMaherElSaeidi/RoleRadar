@@ -220,7 +220,7 @@ already finished changes nothing. `404` if unknown.
 Counters, mostly for monitoring.
 
 ```json
-{"runs": {"partial": 13, "cancelled": 3}, "requests": {"requests": 12, "requests:www.linkedin.com": 9, "cache_hits": 4, "blocked": 1}, "cachedJobs": 130}
+{"runs": {"partial": 13, "cancelled": 3}, "requests": {"requests": 12, "requests:www.linkedin.com": 9, "cache_hits": 4, "blocked": 1}, "cachedJobs": 130, "pacingSeconds": 1.25}
 ```
 
 | Field | Meaning |
@@ -228,6 +228,7 @@ Counters, mostly for monitoring.
 | `runs` | How many stored searches are in each status. |
 | `requests` | Counters for outgoing requests: `requests` (total), `requests:<host>`, `cache_hits`, `failures`, `blocked`, `errors`. Only counters that have happened appear. |
 | `cachedJobs` | Postings in the on-disk detail cache. |
+| `pacingSeconds` | The average gap the agent leaves between two requests to the same site. Use it to estimate how long a search will take. |
 
 ### `GET /healthz`
 
@@ -457,13 +458,54 @@ the agent: whether a site blocks you depends on that machine's address.
 
 The maximum a search can return is about `queries x sources x limitPerQuery`, capped by the 5000 above.
 
+### Speed: why a search takes the time it does
+
+The agent sends **one request at a time to each site, about 1.25 seconds apart** (`AGENT_MIN_DELAY_SECONDS` plus half
+of `AGENT_DELAY_JITTER_SECONDS`), with at most 2 in flight (`AGENT_HOST_CONCURRENCY`). That is on purpose: it is what
+keeps sites from blocking the agent. Different sites run side by side, so the slowest site decides how long a search
+takes, and that is nearly always LinkedIn, because of how many requests it needs:
+
+> requests per query = `ceil(limitPerQuery / 10)` result lists **+ `limitPerQuery` posting pages** (if `fetchDetails`)
+
+| Search (LinkedIn only) | With descriptions | Without (`fetchDetails: false`) |
+| --- | --- | --- |
+| 1 query x 50 jobs | 55 requests, about 70 seconds | 5 requests, about 6 seconds |
+| 6 queries x 50 jobs | 330 requests, about 7 minutes | 30 requests, about 40 seconds |
+| 20 queries x 50 jobs | 1,100 requests, about 23 minutes | 100 requests, about 2 minutes |
+
+Postings already in the cache cost nothing, so repeats are faster. The web UI shows this estimate under the form.
+
+**Jobs stream in while it works.** Each job is available as soon as its own posting has been read (the first one after
+a few seconds), so read the jobs while the search runs instead of waiting for `succeeded`.
+
+**What does not make it faster** (measured, not guessed):
+
+- *Running queries in parallel:* the pacing is per site, so the total stays the same.
+- *More simultaneous searches* (`AGENT_MAX_CONCURRENT_RUNS`): they share the same per-site pacing.
+- *Running several agent processes:* each process paces itself, so two of them send LinkedIn **twice as many requests
+  per second from your address**. That halves the time and is exactly what gets an address blocked. Don't.
+
+**What does:**
+
+1. **Skip descriptions when you can** (`fetchDetails: false`, the UI's "Open every posting" box): about 10 times fewer
+   requests. You still get title, company, place, date and link.
+2. **Ask for less:** fewer queries (merge near-duplicates such as "react developer" and "react engineer"), a shorter
+   `postedWithinSeconds`, a lower `limitPerQuery`.
+3. **Use the cache:** run the same search again later and the postings already opened are free.
+4. **Let the quick sites carry some of the load.** Remotive and Remote OK answer in seconds.
+
+**If you accept a higher chance of being blocked,** lower `AGENT_MIN_DELAY_SECONDS` (and the jitter). For example 0.6 and
+0.3 gives a gap of 0.75 seconds, about 1.7 times faster than the default. LinkedIn blocks fast requests quickly, and a
+block costs far more time than it saves (the agent then pauses that site for `AGENT_BLOCK_COOLDOWN_SECONDS`).
+
 ### De-duplication
 
 Within one search each job id appears once, even when two queries find the same posting.
 
 ### Ordering
 
-Jobs come back in the order they were found, which is not sorted by date or relevance. Sort on your side.
+Jobs come back in the order they became ready, which is not sorted by date or relevance. A posting that was already
+cached arrives before ones that had to be fetched. Sort on your side.
 
 ### Work types
 

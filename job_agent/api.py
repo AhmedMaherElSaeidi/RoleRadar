@@ -87,4 +87,11 @@ async def stats(request: Request):
     counts: dict[str, int] = {}
     for run in state.manager.all():
         counts[run.status] = counts.get(run.status, 0) + 1
-    return {"runs": counts, "requests": dict(state.fetcher.stats), "cachedJobs": await state.cache.count()}
+    settings = state.settings
+    return {
+        "runs": counts,
+        "requests": dict(state.fetcher.stats),
+        "cachedJobs": await state.cache.count(),
+        # the average gap between two requests to the same site: the speed limit of a search, on purpose
+        "pacingSeconds": round(settings.min_delay_seconds + settings.delay_jitter_seconds / 2, 3),
+    }

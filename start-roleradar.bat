@@ -21,6 +21,17 @@ goto fail
 :folder_ok
 
 rem ------------------------------------------------------------
+rem  Ask whether to open a public link (Cloudflare tunnel)
+rem ------------------------------------------------------------
+set "USE_TUNNEL=1"
+echo.
+echo  A Cloudflare tunnel gives RoleRadar a public link, reachable over the internet.
+echo  Without it, RoleRadar only works on this computer.
+echo.
+choice /c YN /n /m " Do you want a Cloudflare tunnel? [Y/N] "
+if errorlevel 2 set "USE_TUNNEL="
+
+rem ------------------------------------------------------------
 rem  1. Python 3.11 or newer
 rem ------------------------------------------------------------
 set "PY="
@@ -133,6 +144,7 @@ goto fail
 rem ------------------------------------------------------------
 rem  6. cloudflared (the tunnel program), downloaded on the first run
 rem ------------------------------------------------------------
+if not defined USE_TUNNEL goto go
 set "CF="
 for /f "delims=" %%p in ('where cloudflared 2^>nul') do if not defined CF set "CF=%%p"
 if defined CF goto have_cf
@@ -167,23 +179,33 @@ echo  ------------------------------------------------------------
 echo   RoleRadar is starting.
 echo.
 echo   Local:     http://localhost:%PORT%/
-echo   Public:    the trycloudflare.com link appears below in a moment
+if defined USE_TUNNEL echo   Public:    the trycloudflare.com link appears below in a moment
+if not defined USE_TUNNEL echo   Public:    off, this computer only
 echo   API key:   %SHOWKEY%
 echo              (already copied to your clipboard, so just paste it in the page)
 echo   Key from:  %KEYSRC%
 echo.
 echo   Your browser opens by itself in a moment.
 echo   Leave this window open while you use RoleRadar.
-echo   Close it, or press Ctrl+C, to stop (this also closes the public link).
-echo   Anyone with the public link AND the API key can use your app.
+echo   Close it, or press Ctrl+C, to stop.
+if defined USE_TUNNEL echo   Stopping also closes the public link.
+if defined USE_TUNNEL echo   Anyone with the public link AND the API key can use your app.
 echo  ------------------------------------------------------------
 echo.
 
+if defined USE_TUNNEL goto start_with_tunnel
+
+rem No tunnel: just wait for the server in the background, then open the browser.
+start "" /b powershell -NoProfile -Command "for($i=0;$i -lt 60;$i++){try{Invoke-WebRequest -UseBasicParsing ('http://127.0.0.1:'+$env:PORT+'/healthz') -TimeoutSec 1 | Out-Null;break}catch{Start-Sleep -Milliseconds 500}}; Start-Process ('http://localhost:'+$env:PORT+'/')"
+goto run_server
+
+:start_with_tunnel
 rem In the background: wait for the server, open the browser, start the tunnel,
 rem print the public link, and close the tunnel when the server stops.
 rem (start /b keeps it in this window, so closing the window stops everything)
 start "" /b powershell -NoProfile -Command "$ok=$false; for($i=0;$i -lt 60;$i++){try{Invoke-WebRequest -UseBasicParsing ('http://127.0.0.1:'+$env:PORT+'/healthz') -TimeoutSec 1 | Out-Null;$ok=$true;break}catch{Start-Sleep -Milliseconds 500}}; Start-Process ('http://localhost:'+$env:PORT+'/'); if(-not $ok){Write-Host ' The server did not answer, so no tunnel was opened.';exit}; $c=Start-Process -FilePath $env:CF -ArgumentList 'tunnel','--no-autoupdate','--url',('http://127.0.0.1:'+$env:PORT) -NoNewWindow -RedirectStandardError $env:CFLOG -PassThru; $u=$null;$n=0; while(-not $c.HasExited){Start-Sleep -Seconds 1;$n++;if(-not (Get-NetTCPConnection -LocalPort $env:PORT -State Listen -ErrorAction SilentlyContinue)){Stop-Process -Id $c.Id -Force;exit};if(-not $u){$m=Select-String -Path $env:CFLOG -Pattern 'https://(?!api\.)[a-z0-9-]+\.trycloudflare\.com' -ErrorAction SilentlyContinue | Select-Object -First 1;if($m){$u=$m.Matches[0].Value;Write-Host '';Write-Host (' PUBLIC LINK:  '+$u) -ForegroundColor Green;Write-Host ' It can take a few seconds before it opens. It changes on every run.';Write-Host ''}elseif($n -eq 45){Write-Host (' No public link yet. See '+$env:CFLOG)}}}; Write-Host (' The tunnel stopped. See '+$env:CFLOG)"
 
+:run_server
 "%VPY%" -m uvicorn job_agent.main:create_app --factory --host 127.0.0.1 --port %PORT%
 
 echo.

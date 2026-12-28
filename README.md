@@ -38,31 +38,6 @@ It runs a tiny real search per source and tells you which work. The parsers were
 public guest markup and the Remotive / Remote OK feeds and are tested with saved samples, but they were not
 run against the live sites while building this, and sites change their markup without notice.
 
-### Generating an API key
-
-The agent does not require a special key format or prefix—any non-empty string listed in `AGENT_API_KEYS`
-(comma-separated, without commas or leading/trailing spaces) is accepted via `Authorization: Bearer <key>` or
-`X-API-Key: <key>`.
-
-Generate a strong random key with Python:
-
-```bash
-python -c "import secrets; print(secrets.token_urlsafe(32))"
-```
-
-You can also add a prefix if you want keys to be easy to recognize (for example,
-`python -c "import secrets; print(secrets.token_urlsafe(32))"`).
-
-Add the generated value to `.env`:
-
-```ini
-AGENT_API_KEYS=your-generated-key
-```
-
-To configure multiple keys (such as one per user or app), separate them with commas (`AGENT_API_KEYS=key1,key2`).
-On Windows, running `start-roleradar.bat` automatically generates and saves a key in `.venv\roleradar-key.txt` if
-neither `AGENT_API_KEYS` nor `.env` already provides one.
-
 ## Web UI
 
 The agent serves its own page at `/` (it redirects to `/ui/`), so there is nothing extra to install or build.
@@ -73,6 +48,14 @@ everything as CSV or JSON. *Show as an API call* prints the exact `curl` the but
 The page is plain HTML, CSS and JavaScript with no dependencies and nothing loaded from other sites, served with a
 strict Content-Security-Policy. Job text from the web is only ever shown as text. Set `AGENT_UI_ENABLED=false` to turn
 it off.
+
+## Why a search takes a while
+
+The agent sends one request at a time to each site, about 1.25 seconds apart, on purpose. LinkedIn needs one request per
+posting to read its description, so 50 jobs take about a minute with descriptions and about 6 seconds without. Jobs
+appear as soon as each one is read. Running more processes does not help: it only sends more requests per second from
+your address, which gets it blocked. What does help (skip descriptions, ask for less, use the cache) is in
+[docs/API.md](docs/API.md#speed-why-a-search-takes-the-time-it-does).
 
 ## If a site blocks the agent
 
@@ -178,30 +161,6 @@ well), set `AGENT_CORS_ORIGINS` to your Huntly URL, and mount `/data` so the cac
 
 The API key is entered in Huntly and sent from the browser, like an Apify token, so anyone using that browser
 can read it. Give each person their own key and rotate it if it leaks.
-
-### Free local hosting with Cloudflare Quick Tunnel
-
-If you do not want to pay for a VPS (and want to use your home IP so LinkedIn blocks less often), you can run
-RoleRadar on your own computer and expose it over HTTPS for free with `cloudflared` (no Cloudflare account or
-credit card needed):
-
-1. Install `cloudflared` (on Windows: `winget install Cloudflare.cloudflared`, or download it from
-   [Cloudflare's releases](https://github.com/cloudflare/cloudflared/releases)).
-2. Make sure `.env` sets a strong `AGENT_API_KEYS` value. If an external site such as Huntly will call the
-   tunnel from a browser, set `AGENT_CORS_ORIGINS` to that site's exact `https://...` URL (without a trailing
-   slash).
-3. Start RoleRadar locally (e.g. via `start-roleradar.bat` on Windows or `uvicorn`) and note the port it prints
-   (usually `8000`).
-4. In a second terminal, open a quick tunnel to that port:
-
-   ```bash
-   cloudflared tunnel --url http://127.0.0.1:8000
-   ```
-
-5. Use the printed `https://<random>.trycloudflare.com` URL in your browser or Huntly.
-
-Keep both windows open while using it; closing `cloudflared` stops public access immediately. Quick tunnel URLs
-change on each restart (a Cloudflare named tunnel gives a permanent URL if you own a domain).
 
 ## Using it from Huntly
 
