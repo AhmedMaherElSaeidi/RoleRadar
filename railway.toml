@@ -1,6 +1,7 @@
 [build]
 builder = "RAILPACK"
+buildCommand = "pip install --no-cache-dir ."
 
 [deploy]
-startCommand = "/app/.venv/bin/python -m uvicorn job_agent.main:create_app --factory --host 0.0.0.0 --port ${PORT:-8000}"
+startCommand = "python -m uvicorn job_agent.main:create_app --factory --host 0.0.0.0 --port ${PORT:-8000}"
 healthcheckPath = "/healthz"
