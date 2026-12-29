@@ -1,0 +1,17 @@
+.git
+.gitignore
+.gitattributes
+.venv
+.env
+.env.example
+.pytest_cache
+__pycache__
+*.pyc
+*.pyo
+*.egg-info
+data
+docs
+scripts
+tests
+start-roleradar.bat
+README.md
