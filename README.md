@@ -143,8 +143,10 @@ The posting cache survives restarts.
 | `wuzzuf` | The JSON endpoints behind wuzzuf.net | Egypt and MENA. Location is matched against the posting's city and country (English names). |
 | `bayt` | Public search and job pages | Middle East. Write the location as `City, Country` or just the country. Bot protection may block it. |
 | `workable` | The JSON search behind jobs.workable.com | Employers that hire through Workable. Their terms limit it to looking for and applying to jobs. |
+| `adzuna` | Official Adzuna Jobs API | Requires `AGENT_ADZUNA_APP_ID` and `AGENT_ADZUNA_APP_KEY`, plus adding `adzuna` to `AGENT_ENABLED_SOURCES`. |
+| `jsearch` | RapidAPI JSearch (Google Jobs aggregator) | Aggregates Indeed, Glassdoor, LinkedIn, and ZipRecruiter reliably from cloud servers. Requires `AGENT_JSEARCH_API_KEY` and adding `jsearch` to `AGENT_ENABLED_SOURCES`. |
 
-Not included: Indeed and Glassdoor (aggressive bot protection). To add a source, subclass `Source` in `job_agent/sources/`, yield
+Not included: direct Indeed and Glassdoor scrapers (aggressive bot protection; use `jsearch` instead). To add a source, subclass `Source` in `job_agent/sources/`, yield
 `Job` objects from `search()`, and list the class in `sources/__init__.py`.
 
 ## Settings

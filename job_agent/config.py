@@ -25,6 +25,11 @@ class Settings(BaseSettings):
 
     # sources
     enabled_sources: str = "linkedin,wuzzuf,bayt,workable,remotive,remoteok"
+    adzuna_app_id: str = ""
+    adzuna_app_key: str = ""
+    adzuna_default_country: str = "us"
+    jsearch_api_key: str = ""
+    jsearch_api_host: str = "jsearch.p.rapidapi.com"
 
     # storage
     database_path: str = "data/cache.db"
