@@ -1,6 +1,6 @@
 FROM python:3.12-slim
 
-ARG EXTRAS=""
+ARG EXTRAS="stealth"
 WORKDIR /app
 
 COPY pyproject.toml ./
@@ -12,7 +12,8 @@ RUN pip install --no-cache-dir --upgrade pip \
 RUN mkdir -p /app/data
 
 ENV PYTHONUNBUFFERED=1 \
-    PORT=8000
+    PORT=8000 \
+    AGENT_FETCH_BACKEND=curl_cffi
 
 EXPOSE 8000
 

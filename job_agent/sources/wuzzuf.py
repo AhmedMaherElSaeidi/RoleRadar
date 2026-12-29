@@ -107,7 +107,10 @@ class WuzzufSource(Source):
 
     @staticmethod
     async def _json(ctx: SourceContext, url: str, **kwargs) -> dict:
-        resp = await ctx.fetcher.get(url, **kwargs)
+        headers = {"Accept": "application/vnd.api+json"}
+        if "json_body" in kwargs:
+            headers["Content-Type"] = "application/vnd.api+json"
+        resp = await ctx.fetcher.get(url, headers=headers, **kwargs)
         if resp.status_code != 200:
             raise FetchError(f"Wuzzuf answered HTTP {resp.status_code}")
         try:

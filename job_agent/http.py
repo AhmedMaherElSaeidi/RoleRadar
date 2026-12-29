@@ -73,6 +73,7 @@ class Fetcher:
         if self._curl:
             merged = {**self._headers, **(headers or {})}
             if json_body is not None:
+                merged.setdefault("Content-Type", "application/json")
                 return await self._curl.post(url, params=params, headers=merged, json=json_body)
             return await self._curl.get(url, params=params, headers=merged)
         if json_body is not None:
