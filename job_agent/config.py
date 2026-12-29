@@ -61,7 +61,7 @@ class Settings(BaseSettings):
 
     @property
     def cors_origin_list(self) -> list[str]:
-        return [origin.rstrip("/") for origin in _split(self.cors_origins)]
+        return _split(self.cors_origins)
 
     @property
     def enabled_source_list(self) -> list[str]:

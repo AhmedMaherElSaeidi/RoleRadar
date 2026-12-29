@@ -1,12 +1,3 @@
----
-title: RoleRadar
-emoji: 📡
-colorFrom: indigo
-colorTo: blue
-sdk: docker
-app_port: 7860
----
-
 # Job agent
 
 A small service that scrapes job sites and serves the results over a REST API. It is built to sit next to
@@ -175,22 +166,6 @@ well), set `AGENT_CORS_ORIGINS` to your Huntly URL, and mount `/data` so the cac
 
 The API key is entered in Huntly and sent from the browser, like an Apify token, so anyone using that browser
 can read it. Give each person their own key and rotate it if it leaks.
-
-### Free hosting on Hugging Face Spaces
-
-This repository includes the `Dockerfile`, `.dockerignore`, and `README.md` metadata needed for a free **Docker Space**
-(2 vCPU / 16 GB RAM, no credit card required):
-
-1. Create a new Space on [Hugging Face Spaces](https://huggingface.co/spaces) and choose **Docker** (Blank) as the SDK.
-2. Push this repository to the Space's Git remote (or upload the files).
-3. In the Space's **Settings → Variables and secrets**, add a **Secret**:
-   - `AGENT_API_KEYS`: a strong random key (generate with `python -c "import secrets; print(secrets.token_urlsafe(32))"`). The Space will fail to start without it.
-   - Optional: `AGENT_CORS_ORIGINS` (your Huntly site's `https://...` URL if calling the API from another site) and `AGENT_PROXY_URL`.
-4. Wait for the build to finish. Because the web UI enforces a strict `frame-ancestors 'none'` Content-Security-Policy,
-   open the direct Space URL (`https://<your-username>-<space-name>.hf.space`) rather than the embedded `huggingface.co/spaces/...` frame.
-
-Free Spaces sleep after extended inactivity, `data/cache.db` resets on rebuild/restart, and LinkedIn may still block
-cloud IPs unless `AGENT_PROXY_URL` is configured.
 
 ## Using it from Huntly
 
