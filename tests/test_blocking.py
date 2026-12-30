@@ -221,3 +221,31 @@ async def test_a_blocked_search_ends_as_partial_with_a_readable_error():
     assert info["status"] == "partial" and jobs["total"] == 3
     assert info["errors"][0]["message"].startswith("Blocked: www.linkedin.com: HTTP 429")
     assert "kept" in info["errors"][0]["message"]
+
+
+async def test_proxy_list_rotates_round_robin_and_retries_on_another_proxy():
+    used: list[str | None] = []
+    fetcher = Fetcher(make_settings(proxy_urls="http://p1:8080,http://p2:8080", max_retries=1))
+
+    async def fake_send(slot, url, params, headers, json_body):
+        used.append(slot.proxy)
+        if slot.proxy == "http://p1:8080":
+            return httpx.Response(429)
+        return httpx.Response(200, text="ok")
+
+    fetcher._send = fake_send
+    # First request hits p1 -> 429, immediately retries on p2 -> 200
+    assert (await fetcher.get("https://example.test/1")).text == "ok"
+    # Second request skips cooled-down p1 and goes straight to p2 -> 200
+    assert (await fetcher.get("https://example.test/2")).text == "ok"
+    assert used == ["http://p1:8080", "http://p2:8080", "http://p2:8080"]
+    await fetcher.aclose()
+
+
+async def test_proxy_rotate_per_request_sends_connection_close():
+    seen_headers: list[str | None] = []
+    site = Site(lambda r: (seen_headers.append(r.headers.get("connection")), httpx.Response(200, text="ok"))[1])
+    fetcher = fetcher_for(site, proxy_url="http://gw:8080", proxy_rotate_per_request=True)
+    assert (await fetcher.get("https://example.test/a")).text == "ok"
+    assert seen_headers == ["close"]
+    await fetcher.aclose()

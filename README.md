@@ -151,6 +151,8 @@ All via `AGENT_*` environment variables; see `.env.example`.
 | `AGENT_ENABLED_SOURCES` | all six | Which sites run. |
 | `AGENT_MIN_DELAY_SECONDS` | 1.0 | Pause between requests to one site. |
 | `AGENT_PROXY_URL` | none | Outgoing proxy. |
+| `AGENT_PROXY_URLS` | none | Comma-separated proxy list for per-request round-robin IP rotation and per-proxy cooldowns. |
+| `AGENT_PROXY_ROTATE_PER_REQUEST` | false | Disable keep-alive reuse so a single rotating gateway URL gets a fresh IP per request. |
 | `AGENT_FETCH_BACKEND` | `httpx` | `curl_cffi` impersonates Chrome's TLS fingerprint (`pip install ".[stealth]"`, or Docker `--build-arg EXTRAS=stealth`). Not exercised by the tests. |
 | `AGENT_DETAIL_CACHE_TTL_SECONDS` | 7 days | How long an opened posting is reused. |
 | `AGENT_MAX_CONCURRENT_RUNS` | 2 | Searches running at once. |

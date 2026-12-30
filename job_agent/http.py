@@ -3,11 +3,12 @@ import logging
 import random
 import time
 from collections import Counter
+from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 import httpx
 
-from .config import Settings
+from .config import DEFAULT_UA, Settings
 
 log = logging.getLogger("job_agent.http")
 
@@ -30,69 +31,132 @@ class _HostState:
         self.next_at = 0.0
 
 
+@dataclass
+class _ProxySlot:
+    proxy: str | None
+    client: httpx.AsyncClient | None = None
+    curl: object | None = None
+
+
 class Fetcher:
-    """HTTP client with per-host pacing, retries with backoff, and an optional short-lived response cache."""
+    """HTTP client with per-host/per-proxy pacing, round-robin proxy rotation, retries, and response caching."""
 
     def __init__(self, settings: Settings, transport: httpx.AsyncBaseTransport | None = None):
         self._s = settings
-        self._hosts: dict[str, _HostState] = {}
+        self._hosts: dict[tuple[str, str | None], _HostState] = {}
         self._cache: dict[tuple, tuple[float, httpx.Response]] = {}
-        self._paused_until: dict[str, float] = {}  # host -> time.monotonic() until which we leave it alone
+        self._paused_until: dict[tuple[str, str | None], float] = {}  # (host, proxy) -> monotonic deadline
+        self._next_slot = 0
         self.stats: Counter[str] = Counter()
         headers = {
-            "User-Agent": settings.user_agent,
             "Accept": "text/html,application/json;q=0.9,*/*;q=0.8",
             "Accept-Language": "en-US,en;q=0.9",
         }
-        self._curl = None
+        if settings.fetch_backend != "curl_cffi" or settings.user_agent != DEFAULT_UA:
+            headers["User-Agent"] = settings.user_agent
+        self._headers = headers
+        proxies: list[str | None] = list(settings.proxy_list) or [None]
+        self._slots: list[_ProxySlot] = []
+
         if settings.fetch_backend == "curl_cffi":
             from curl_cffi.requests import AsyncSession  # optional dependency: pip install ".[stealth]"
 
-            self._curl = AsyncSession(
-                impersonate="chrome", proxy=settings.proxy_url, timeout=settings.request_timeout_seconds
-            )
-            self._headers = headers
-            self._client = None
+            for proxy in proxies:
+                self._slots.append(
+                    _ProxySlot(
+                        proxy=proxy,
+                        curl=AsyncSession(
+                            impersonate="chrome",
+                            proxy=proxy,
+                            timeout=settings.request_timeout_seconds,
+                        ),
+                    )
+                )
         elif transport is not None:
-            self._client = httpx.AsyncClient(transport=transport, headers=headers, timeout=settings.request_timeout_seconds)
+            for proxy in proxies:
+                self._slots.append(
+                    _ProxySlot(
+                        proxy=proxy,
+                        client=httpx.AsyncClient(
+                            transport=transport,
+                            headers=headers,
+                            timeout=settings.request_timeout_seconds,
+                        ),
+                    )
+                )
         else:
-            self._client = httpx.AsyncClient(
-                headers=headers,
-                timeout=settings.request_timeout_seconds,
-                follow_redirects=True,
-                proxy=settings.proxy_url,
-            )
+            limits = httpx.Limits(max_keepalive_connections=0) if settings.proxy_rotate_per_request else httpx.Limits()
+            for proxy in proxies:
+                self._slots.append(
+                    _ProxySlot(
+                        proxy=proxy,
+                        client=httpx.AsyncClient(
+                            headers=headers,
+                            timeout=settings.request_timeout_seconds,
+                            follow_redirects=True,
+                            proxy=proxy,
+                            limits=limits,
+                        ),
+                    )
+                )
 
     async def aclose(self) -> None:
-        if self._client:
-            await self._client.aclose()
-        if self._curl:
-            await self._curl.close()
+        for slot in self._slots:
+            if slot.client:
+                await slot.client.aclose()
+            if slot.curl:
+                await slot.curl.close()
 
-    async def _send(self, url: str, params: dict | None, headers: dict | None, json_body: dict | None):
-        if self._curl:
-            merged = {**self._headers, **(headers or {})}
+    async def _send(self, slot: _ProxySlot, url: str, params: dict | None, headers: dict | None, json_body: dict | None):
+        extra = dict(headers or {})
+        if self._s.proxy_rotate_per_request:
+            extra.setdefault("Connection", "close")
+        if slot.curl:
+            merged = {**self._headers, **extra}
             if json_body is not None:
                 merged.setdefault("Content-Type", "application/json")
-                return await self._curl.post(url, params=params, headers=merged, json=json_body)
-            return await self._curl.get(url, params=params, headers=merged)
+                return await slot.curl.post(url, params=params, headers=merged, json=json_body)
+            return await slot.curl.get(url, params=params, headers=merged)
         if json_body is not None:
-            return await self._client.post(url, params=params, headers=headers, json=json_body)
-        return await self._client.get(url, params=params, headers=headers)
+            return await slot.client.post(url, params=params, headers=extra or None, json=json_body)
+        return await slot.client.get(url, params=params, headers=extra or None)
 
-    def pause_remaining(self, host: str) -> float:
-        """Seconds left before we send this host anything again (0 when it is not paused)."""
-        return max(0.0, self._paused_until.get(host, 0.0) - time.monotonic())
+    def _slot_pause_remaining(self, host: str, proxy: str | None) -> float:
+        return max(0.0, self._paused_until.get((host, proxy), 0.0) - time.monotonic())
 
-    def pause_host(self, host: str) -> float:
-        """Stop sending requests to `host` for `block_cooldown_seconds`. Returns how long it is paused.
-
-        A site that has just refused us stays suspicious for a while: carrying on only makes the block last longer.
-        """
+    def _pause_slot(self, host: str, proxy: str | None) -> float:
         seconds = self._s.block_cooldown_seconds
         if seconds > 0:
-            self._paused_until[host] = time.monotonic() + seconds
+            self._paused_until[(host, proxy)] = time.monotonic() + seconds
         return max(0.0, seconds)
+
+    def pause_remaining(self, host: str) -> float:
+        """Seconds left before at least one proxy/path can reach `host` again (0 when available)."""
+        now = time.monotonic()
+        remaining = [max(0.0, self._paused_until.get((host, slot.proxy), 0.0) - now) for slot in self._slots]
+        return min(remaining) if remaining else 0.0
+
+    def pause_host(self, host: str) -> float:
+        """Stop sending requests to `host` across all proxies for `block_cooldown_seconds`."""
+        seconds = self._s.block_cooldown_seconds
+        if seconds > 0:
+            deadline = time.monotonic() + seconds
+            for slot in self._slots:
+                self._paused_until[(host, slot.proxy)] = deadline
+        return max(0.0, seconds)
+
+    def _has_available_slot(self, host: str) -> bool:
+        return any(self._slot_pause_remaining(host, slot.proxy) == 0.0 for slot in self._slots)
+
+    def _pick_slot(self, host: str) -> _ProxySlot | None:
+        total = len(self._slots)
+        for offset in range(total):
+            idx = (self._next_slot + offset) % total
+            slot = self._slots[idx]
+            if self._slot_pause_remaining(host, slot.proxy) == 0.0:
+                self._next_slot = (idx + 1) % total
+                return slot
+        return None
 
     async def _pace(self, state: _HostState) -> None:
         loop = asyncio.get_running_loop()
@@ -113,9 +177,9 @@ class Fetcher:
         cache_ttl: float = 0.0,
         json_body: dict | None = None,  # when given, the request is a POST (never cached)
     ):
-        """GET with retries. Returns any response below 500 that is not a block; callers check the status code.
+        """GET with per-request proxy rotation and retries.
 
-        Raises BlockedError when the site keeps refusing us, FetchError for other failures.
+        Raises BlockedError when all proxies/paths for the site are refusing us, FetchError for other failures.
         """
         key = (url, tuple(sorted((params or {}).items())))
         if json_body is not None:
@@ -131,23 +195,30 @@ class Fetcher:
         if paused > 0:
             self.stats["paused"] += 1
             raise BlockedError(f"{host}: paused for another {paused:.0f}s after refusing us, so it can calm down")
-        state = self._hosts.setdefault(host, _HostState(self._s.host_concurrency))
+
         problem, blocked = "no attempt made", False
+        multi_proxy = len(self._slots) > 1
 
         for attempt in range(self._s.max_retries + 1):
+            slot = self._pick_slot(host)
+            if slot is None:
+                break
+            state = self._hosts.setdefault((host, slot.proxy), _HostState(self._s.host_concurrency))
             retry_after = 0.0
             async with state.sem:
                 await self._pace(state)
                 self.stats["requests"] += 1
                 self.stats[f"requests:{host}"] += 1
                 try:
-                    resp = await self._send(url, params, headers, json_body)
+                    resp = await self._send(slot, url, params, headers, json_body)
                 except Exception as exc:  # transport level: DNS, timeout, reset ...
                     problem, blocked = f"{type(exc).__name__}: {exc}", False
                 else:
                     code = resp.status_code
                     if code in BLOCKED_STATUSES:
                         problem, blocked = f"HTTP {code}", True
+                        if multi_proxy:
+                            self._pause_slot(host, slot.proxy)
                         try:
                             retry_after = min(30.0, float(resp.headers.get("Retry-After", 0)))
                         except ValueError:
@@ -160,12 +231,14 @@ class Fetcher:
                         return resp
             self.stats["failures"] += 1
             if attempt < self._s.max_retries:
+                if multi_proxy and blocked and self._has_available_slot(host):
+                    continue  # immediately try a different proxy without sleeping
                 await asyncio.sleep(max(retry_after, self._s.retry_backoff_seconds * (2**attempt)))
 
         self.stats["blocked" if blocked else "errors"] += 1
         log.warning("giving up on %s: %s", url, problem)
         if blocked:
-            seconds = self.pause_host(host)
+            seconds = self.pause_remaining(host) if multi_proxy and self.pause_remaining(host) > 0 else self.pause_host(host)
             note = f". Pausing requests to this site for {seconds:.0f}s" if seconds else ""
             raise BlockedError(f"{host}: {problem}{note}")
         raise FetchError(f"{host}: {problem}")

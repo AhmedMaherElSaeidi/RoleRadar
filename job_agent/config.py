@@ -33,6 +33,8 @@ class Settings(BaseSettings):
     # outgoing requests
     fetch_backend: Literal["httpx", "curl_cffi"] = "httpx"
     proxy_url: str | None = None
+    proxy_urls: str = ""  # comma separated list of proxies for per-request IP rotation
+    proxy_rotate_per_request: bool = False  # disable keep-alive reuse so gateway proxies rotate IP per request
     user_agent: str = DEFAULT_UA
     request_timeout_seconds: float = 20.0
     min_delay_seconds: float = 1.0  # between two requests to the same host
@@ -61,3 +63,10 @@ class Settings(BaseSettings):
     @property
     def enabled_source_list(self) -> list[str]:
         return _split(self.enabled_sources)
+
+    @property
+    def proxy_list(self) -> list[str]:
+        items = _split(self.proxy_urls)
+        if self.proxy_url and self.proxy_url.strip():
+            items.append(self.proxy_url.strip())
+        return list(dict.fromkeys(items))
